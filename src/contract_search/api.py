@@ -2,10 +2,12 @@
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query, Response, UploadFile, status
+from fastapi.params import Header
 from pydantic import BaseModel, Field
 
 from contract_search.db import find_by_hash, get_contract, ingest_file
 from contract_search.deps import DbConn, UploadDir
+from contract_search.idempotency import find_response, replay_response, request_fingerprint, save_response
 from contract_search.search import search
 from contract_search.storage import (
     ALLOWED_SUFFIXES,
@@ -92,32 +94,54 @@ def get_by_contract_id(
     },
 )
 def upload_contract(
-    file: UploadFile, conn: DbConn, upload_dir: UploadDir, response: Response
+    file: UploadFile, conn: DbConn, upload_dir: UploadDir, response: Response,
+    idempotency_key: Annotated[
+                   str | None, Header(alias="Idempotency-Key", min_length=1, max_length=255)
+               ] = None
 ) -> ContractCreated:
     data = file.file.read()
+    fingerprint = None
+
+    if idempotency_key is not None:
+        fingerprint = request_fingerprint(file.filename, data)
+        stored = find_response(conn, idempotency_key)
+        if stored is not None:
+            if stored.request_hash != fingerprint:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    "Idempotency-Key už byl použit pro jiný požadavek",
+                )
+            return replay_response(stored)
 
     try:
         validate_upload(filename=file.filename, size=len(data))
     except UnsupportedFileType:
-                detail = "Povolené soubory jsou: " + ", ".join(sorted(ALLOWED_SUFFIXES))
-                raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail)
+        detail = "Povolené soubory jsou: " + ", ".join(sorted(ALLOWED_SUFFIXES))
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail)
     except EmptyFile:
-                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Soubor je prázdný")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Soubor je prázdný")
     except FileTooLarge:
-                raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Soubor je větší než {MAX_BYTES // (1024 * 1024)} MB")
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Soubor je větší než {MAX_BYTES // (1024 * 1024)} MB")
 
     file_hash = content_hash(data=data)
-
     existing_id = find_by_hash(conn=conn, content_hash=file_hash)
 
     if existing_id is not None:
+        
         contract = get_contract(conn, existing_id)
         response.status_code = status.HTTP_200_OK
-        return ContractCreated(**contract, original_filename=file.filename)
+        model = ContractCreated(**contract, original_filename=file.filename)
+        
+        if idempotency_key is not None:
+            save_response(conn, idempotency_key, fingerprint, 200, model.model_dump_json())
+        return model
 
-    
-    path = save_upload(data, file.filename, upload_dir)    
-    
+    # Nová smlouva → 201
+    path = save_upload(data, file.filename, upload_dir)
     file_id = ingest_file(path, conn)
     contract = get_contract(conn, file_id)
-    return ContractCreated(**contract, original_filename=file.filename)
+    model = ContractCreated(**contract, original_filename=file.filename)
+    
+    if idempotency_key is not None:
+        save_response(conn, idempotency_key, fingerprint, 201, model.model_dump_json())
+    return model

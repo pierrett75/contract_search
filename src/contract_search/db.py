@@ -1,6 +1,7 @@
 import sqlite3
 from pathlib import Path
 
+from contract_search.idempotency import ensure_table
 from contract_search.loaders import IMAGE_EXT, load_document
 from contract_search.metadata import extract_metadata
 from contract_search.normalize import name_key
@@ -31,6 +32,7 @@ def get_db(path: str = DB_PATH) -> sqlite3.Connection:
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_hash ON contracts(content_hash)"
     )
+    ensure_table(conn)
     return conn
 
 
@@ -83,7 +85,7 @@ def ingest_file(path: Path, conn: sqlite3.Connection) -> int:
         """INSERT INTO contracts
         (file_path, client_name, name_key, ico, date, full_text, content_hash)
         VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (str(path), meta["client_name"], key, meta["ico"], meta["date"], text, hash),
+        (str(path), meta["client_name"], key, meta["ico"], meta["date"], text, existing_hash),
     )
     conn.commit()
     return cursor.lastrowid   

@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ MAX_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 class UploadError(ValueError):
-    """Společný předek, ať jde v API chytat všechny najednou."""
+    """Společný předek, v API lze chytat všechny errors najednou."""
 
 
 class UnsupportedFileType(UploadError):
@@ -48,3 +49,11 @@ def save_upload(data: bytes, filename: str, upload_dir: Path) -> Path:
     path.write_bytes(data)  
 
     return path
+
+
+def content_hash(data: bytes) -> str:
+    """Otisk obsahu souboru: SHA-256 jako hex řetězec (64 znaků).
+
+    Stejné bajty → stejný hash, i když se soubor jmenuje jinak.
+    """
+    return hashlib.sha256(data).hexdigest()

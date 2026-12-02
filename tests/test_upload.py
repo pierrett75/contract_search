@@ -101,18 +101,18 @@ def upload(client, name, data):
 
 
 def test_upload_returns_201_and_is_searchable(client):
-    r = upload(client, "smlouva_01.txt", SAMPLE.read_bytes())
+    r = upload(client, "smlouva_01.txt", b"Klient: JANA Testovaci\nNova smlouva1")
     assert r.status_code == 201, r.text
     body = r.json()
-    assert body["client_name"] == "Jana Nováková"
+    assert body["client_name"] == "JANA Testovaci"
     assert body["original_filename"] == "smlouva_01.txt"
 
-    hits = client.get("/search", params={"q": "Nováková"}).json()["results"]
+    hits = client.get("/search", params={"q": "Testovaci"}).json()["results"]
     assert body["id"] in [h["id"] for h in hits]
 
 
 def test_upload_saves_file_to_upload_dir(client, tmp_path):
-    upload(client, "smlouva_01.txt", SAMPLE.read_bytes())
+    upload(client, "smlouva_01.txt", b"Klient: Petr Testovaci\nNova smlouva")
     saved = list((tmp_path / "uploads").iterdir())
     assert len(saved) == 1
     assert saved[0].name != "smlouva_01.txt"

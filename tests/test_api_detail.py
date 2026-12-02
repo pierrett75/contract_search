@@ -39,7 +39,7 @@ def test_get_contract_returns_dict():
     ingest_folder(str(SAMPLES), conn)
     c = get_contract(conn, 1)
     assert c is not None
-    assert set(c) == {"id", "file_path", "client_name", "ico", "date", "full_text"}
+    assert set(c) == {"id", "file_path", "client_name", "ico", "date", "full_text", "content_hash"}
     assert c["id"] == 1
 
 

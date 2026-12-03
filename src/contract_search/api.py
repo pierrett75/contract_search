@@ -7,7 +7,13 @@ from pydantic import BaseModel, Field
 
 from contract_search.db import find_by_hash, get_contract, ingest_file
 from contract_search.deps import DbConn, UploadDir
-from contract_search.idempotency import find_response, replay_response, request_fingerprint, save_response
+from contract_search.idempotency import (
+    complete_key,
+    release_key,
+    replay_response,
+    request_fingerprint,
+    reserve_key,
+)
 from contract_search.search import search
 from contract_search.storage import (
     ALLOWED_SUFFIXES,
@@ -89,8 +95,10 @@ def get_by_contract_id(
     responses={
         200: {"description": "Smlouva se stejným obsahem už existuje, vrací se ta"},
         400: {"description": "Prázdný soubor"},
+        409: {"description":  "Požadavek s tímto klíčem se právě zpracovává"},
         413: {"description": "Soubor je příliš velký"},
         415: {"description": "Nepodporovaný typ souboru"},
+        422: {"description": "Zneužitý klíč"},
     },
 )
 def upload_contract(
@@ -104,44 +112,54 @@ def upload_contract(
 
     if idempotency_key is not None:
         fingerprint = request_fingerprint(file.filename, data)
-        stored = find_response(conn, idempotency_key)
-        if stored is not None:
-            if stored.request_hash != fingerprint:
+        existing = reserve_key(conn, idempotency_key, fingerprint)
+        if existing is not None:
+            if existing.request_hash != fingerprint:
                 raise HTTPException(
                     status.HTTP_422_UNPROCESSABLE_CONTENT,
                     "Idempotency-Key už byl použit pro jiný požadavek",
                 )
-            return replay_response(stored)
+            if existing.status_code is None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "Požadavek s tímto klíčem se právě zpracovává",
+                )
+            return replay_response(existing)
 
-    try:
-        validate_upload(filename=file.filename, size=len(data))
-    except UnsupportedFileType:
-        detail = "Povolené soubory jsou: " + ", ".join(sorted(ALLOWED_SUFFIXES))
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail)
-    except EmptyFile:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Soubor je prázdný")
-    except FileTooLarge:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Soubor je větší než {MAX_BYTES // (1024 * 1024)} MB")
-
-    file_hash = content_hash(data=data)
-    existing_id = find_by_hash(conn=conn, content_hash=file_hash)
-
-    if existing_id is not None:
-        
-        contract = get_contract(conn, existing_id)
-        response.status_code = status.HTTP_200_OK
-        model = ContractCreated(**contract, original_filename=file.filename)
-        
-        if idempotency_key is not None:
-            save_response(conn, idempotency_key, fingerprint, 200, model.model_dump_json())
-        return model
-
-    # Nová smlouva → 201
-    path = save_upload(data, file.filename, upload_dir)
-    file_id = ingest_file(path, conn)
-    contract = get_contract(conn, file_id)
-    model = ContractCreated(**contract, original_filename=file.filename)
     
-    if idempotency_key is not None:
-        save_response(conn, idempotency_key, fingerprint, 201, model.model_dump_json())
-    return model
+    try:
+        try:
+            validate_upload(filename=file.filename, size=len(data))
+        except UnsupportedFileType:
+            detail = "Povolené soubory jsou: " + ", ".join(sorted(ALLOWED_SUFFIXES))
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail)
+        except EmptyFile:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Soubor je prázdný")
+        except FileTooLarge:
+            raise HTTPException(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                f"Soubor je větší než {MAX_BYTES // (1024 * 1024)} MB",
+            )
+
+        file_hash = content_hash(data=data)
+        existing_id = find_by_hash(conn=conn, content_hash=file_hash)
+
+        if existing_id is not None:
+            contract = get_contract(conn, existing_id)
+            response.status_code = status.HTTP_200_OK
+            model = ContractCreated(**contract, original_filename=file.filename)
+            if idempotency_key is not None:
+                complete_key(conn, idempotency_key, 200, model.model_dump_json())
+            return model
+
+        path = save_upload(data, file.filename, upload_dir)
+        file_id = ingest_file(path, conn)
+        contract = get_contract(conn, file_id)
+        model = ContractCreated(**contract, original_filename=file.filename)
+        if idempotency_key is not None:
+            complete_key(conn, idempotency_key, 201, model.model_dump_json())
+        return model
+    except Exception:
+        if idempotency_key is not None:
+            release_key(conn, idempotency_key)
+        raise

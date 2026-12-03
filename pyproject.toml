@@ -7,10 +7,10 @@ name = "contract-search"
 version = "0.1.0"
 description = "Vyhledávání smluv podle jména klienta (OCR + metadata + fuzzy search)"
 requires-python = ">=3.10"
-dependencies = ["pypdf", "pytesseract", "Pillow", "pymupdf", "fastapi", "uvicorn[standard]", "python-multipart"]
+dependencies = ["pypdf", "pytesseract", "Pillow", "pymupdf", "fastapi", "uvicorn[standard]", "python-multipart", "streamlit", "httpx"]
 
 [project.optional-dependencies]
-dev = ["pytest", "httpx"]
+dev = ["pytest"]
 
 [project.scripts]
 contract-search = "contract_search.cli:main"

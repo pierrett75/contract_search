@@ -1,10 +1,14 @@
 import os
+from dataclasses import dataclass
 
 import httpx
 
 API_URL_ENV_VAR = "CONTRACTS_API_URL"
 DEFAULT_API_URL = "http://localhost:8000"
 TIMEOUT_SECONDS = 10.0
+UPLOAD_TIMEOUT_SECONDS = 60.0  # OCR skenu trvá déle než hledání
+IDEMPOTENCY_HEADER = "Idempotency-Key"
+REPLAY_HEADER = "Idempotent-Replayed"  # stejná hodnota jako na serveru; UI ale server neimportuje
 
 
 class ApiError(Exception):
@@ -25,11 +29,8 @@ def make_client(
 
 
 def _raise_for_error(response: httpx.Response) -> None:
-    """Když odpověď není 2xx, vyhoď ApiError se srozumitelnou zprávou.
+    """Když odpověď není 2xx, vyhoď ApiError se srozumitelnou zprávou."""
 
-    "detail" je u HTTPException řetězec, u validační chyby FastAPI (422)
-    seznam slovníků – pak se vezme "msg" prvního. Bez JSONu se použije text.
-    """
     if response.is_success:
         return
 
@@ -57,3 +58,43 @@ def get_contract(client: httpx.Client, contract_id: int) -> dict | None:
         return None
     _raise_for_error(response)
     return response.json()
+
+
+
+def download_contract(client: httpx.Client, contract_id: int) -> bytes | None:
+    """Zavolá GET /contracts/{id}/file a vrátí obsah souboru, nebo None, když chybí."""
+    response = client.get(f"/contracts/{contract_id}/file")
+    if response.status_code == 404:
+            return None
+    _raise_for_error(response)
+    return response.content
+
+
+# ---------- upload ----------
+
+@dataclass(frozen=True)
+class UploadResult:
+    contract: dict   # tělo odpovědi (ContractCreated: id, client_name, file_path, original_filename)
+    created: bool    # True = 201, vznikla nová smlouva; False = 200, stejný obsah už v DB byl
+    replayed: bool   # True = server tenhle klíč už zná a vrátil uloženou odpověď
+
+
+def upload_contract(
+    client: httpx.Client, filename: str, data: bytes, idempotency_key: str
+) -> UploadResult:
+    """Zavolá POST /contracts se souborem jako multipart a s hlavičkou Idempotency-Key."""
+    response = client.post("/contracts", files= {"file" :(filename, data,"application/octet-stream")}, headers= {IDEMPOTENCY_HEADER: idempotency_key}, timeout = UPLOAD_TIMEOUT_SECONDS)
+    _raise_for_error(response)
+
+    cr = False
+
+    if response.status_code == 201:
+        cr = True
+
+    repl = False
+
+    if response.headers.get(REPLAY_HEADER) == "true" :
+        repl = True
+
+
+    return UploadResult(contract=response.json(), created= cr, replayed= repl)

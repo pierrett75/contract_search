@@ -51,7 +51,7 @@ def test_search_uses_env_db_and_returns_id(client):
     assert isinstance(hits[0]["id"], int)
 
 
-# --- TODO 6: detail a 404 ------------------------------------------------------
+# --- detail a 404 ------------------------------------------------------
 def test_detail_after_search(client):
     hit = client.get("/search", params={"q": "Nováka"}).json()["results"][0]
     r = client.get(f"/contracts/{hit['id']}")
@@ -69,13 +69,12 @@ def test_detail_not_found(client):
 
 
 def test_detail_invalid_id_is_422(client):
-    # Tohle nepíšeš ty: FastAPI zvaliduje `contract_id: int` samo.
+    # FastAPI zvaliduje `contract_id: int` samo.
     r = client.get("/contracts/abc")
     assert r.status_code == 422
 
 
 def test_openapi_documents_404(client):
-    # Bonus: do dekorátoru přidej responses={404: {"description": "..."}},
-    # ať je 404 vidět i na /docs.
+    # 404 je v dekorátoru (responses=...), takže je vidět i na /docs.
     op = client.get("/openapi.json").json()["paths"]["/contracts/{contract_id}"]["get"]
     assert "404" in op["responses"]

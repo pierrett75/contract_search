@@ -1,12 +1,8 @@
-"""
-Den 4 – testy pro fixtures z conftest.py (dependency_overrides).
+"""Testy pro fixtures z conftest.py (dependency_overrides)."""
 
-Tyhle testy nepiš, jen je rozběhni: všechno se dělá v conftest.py.
-Fixtures `client`, `db_conn` a `upload_dir` se sem dostanou samy podle jména
-parametru – žádný import není potřeba.
+import sqlite3
 
-Spuštění:  pytest tests/test_overrides.py -v
-"""
+from fastapi.testclient import TestClient
 
 from contract_search import api
 from contract_search.deps import get_conn
@@ -18,12 +14,12 @@ def upload(client, name, data):
     return client.post("/contracts", files={"file": (name, data, "text/plain")})
 
 
-# --- TODO 1: db_conn ---------------------------------------------------------
+# --- db_conn ---------------------------------------------------------
 def test_db_conn_has_samples(db_conn):
     assert db_conn.execute("SELECT COUNT(*) FROM contracts").fetchone()[0] == 3
 
 
-# --- TODO 2: API používá db_conn, ne proměnnou prostředí ----------------------
+# --- API používá db_conn, ne proměnnou prostředí ----------------------
 def test_api_ignores_env_db(client, monkeypatch, tmp_path):
     # Kdyby API pořád četlo CONTRACTS_DB, vytvořilo by tenhle soubor
     # a hledání by v prázdné DB nic nenašlo.
@@ -64,13 +60,13 @@ def test_test_can_prepare_data_directly(client, db_conn):
     assert r.json()["client_name"] == "Ruční Vložení"
 
 
-# --- TODO 3: upload_dir -------------------------------------------------------
+# --- upload_dir -------------------------------------------------------
 def test_upload_goes_to_overridden_dir(client, upload_dir):
     upload(client, "horacek.txt", SAMPLE_TEXT.encode())
     assert len(list(upload_dir.iterdir())) == 1
 
 
-# --- TODO 5: úklid ------------------------------------------------------------
+# --- úklid ------------------------------------------------------------
 def test_overrides_are_set_during_test(client):
     assert get_conn in api.app.dependency_overrides
 
@@ -81,19 +77,16 @@ def test_overrides_are_cleared_after_test():
     assert api.app.dependency_overrides == {}
 
 
-# --- Bonus: override na selhání ----------------------------------------------
+# --- override na selhání --------------------------------------------
 def test_broken_db_returns_500(db_conn):
-    """
-    Bonus (nepovinné): ověř, co klient dostane, když DB spadne.
+    def broken_conn():
+        raise sqlite3.OperationalError("unable to open database file")
 
-    1. Napiš override pro get_conn, který vyhodí sqlite3.OperationalError.
-    2. Vytvoř TestClient(api.app, raise_server_exceptions=False)
-       – jinak by TestClient výjimku poslal rovnou do testu místo odpovědi 500.
-    3. Zavolej /search?q=Novak a ověř status 500.
-    4. Na konci overrides ukliď (try/finally), jinak spadne
-       test_overrides_are_cleared_after_test při dalším běhu.
-
-    Až budeš hotová, smaž řádek se skip.
-    """
-    import pytest
-    pytest.skip("Bonus – odstraň skip, až ho napíšeš")
+    api.app.dependency_overrides[get_conn] = broken_conn
+    try:
+        # Bez raise_server_exceptions=False by výjimka letěla do testu místo odpovědi 500.
+        client = TestClient(api.app, raise_server_exceptions=False)
+        response = client.get("/search", params={"q": "Novak"})
+        assert response.status_code == 500
+    finally:
+        api.app.dependency_overrides.pop(get_conn, None)

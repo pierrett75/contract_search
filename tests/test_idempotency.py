@@ -1,4 +1,4 @@
-"""Den 6 – Idempotency-Key: retry vrátí původní odpověď, zneužitý klíč 422."""
+"""Idempotency-Key: retry vrátí původní odpověď, zneužitý klíč 422."""
 import json
 import sqlite3
 from pathlib import Path
@@ -33,7 +33,7 @@ def upload(client, name, data, key=None):
     )
 
 
-# ---------- TODO 1: tabulka ----------
+# ---------- tabulka ----------
 
 def test_get_db_creates_idempotency_table():
     conn = get_db(":memory:")
@@ -50,7 +50,7 @@ def test_get_db_twice_does_not_fail(tmp_path):
     get_db(path).close()
 
 
-# ---------- TODO 2: otisk požadavku ----------
+# ---------- otisk požadavku ----------
 
 def test_fingerprint_is_stable():
     assert request_fingerprint("a.txt", DATA) == request_fingerprint("a.txt", DATA)
@@ -70,7 +70,7 @@ def test_fingerprint_separates_name_and_data():
     assert request_fingerprint("ab", b"c") != request_fingerprint("a", b"bc")
 
 
-# ---------- TODO 3 + 4: čtení a zápis ----------
+# ---------- čtení a zápis ----------
 
 def test_unknown_key_is_none():
     conn = get_db(":memory:")
@@ -100,7 +100,7 @@ def test_saving_same_key_twice_is_rejected():
     assert find_response(conn, KEY).response_body == '{"id": 7}'
 
 
-# ---------- TODO 5: přehrání odpovědi ----------
+# ---------- přehrání odpovědi ----------
 
 def test_replay_response_keeps_status_body_and_marks_replay():
     stored = StoredResponse(KEY, "abc123", 201, '{"id": 7}', "2026-12-02T10:00:00+00:00")
@@ -113,7 +113,7 @@ def test_replay_response_keeps_status_body_and_marks_replay():
     assert resp.media_type == "application/json"
 
 
-# ---------- TODO 6: API ----------
+# ---------- API ----------
 
 def test_without_key_works_as_before(client):
     r = upload(client, "smlouva.txt", DATA)
@@ -160,7 +160,7 @@ def test_same_key_other_filename_is_422(client):
 
 
 def test_new_key_same_content_falls_back_to_content_hash(client):
-    # Jiný klíč = nový záměr klienta. Duplicitu pak chytí hash obsahu z dne 5.
+    # Jiný klíč = nový záměr klienta. Duplicitu pak chytí hash obsahu.
     first = upload(client, "smlouva.txt", DATA, key=KEY)
     second = upload(client, "smlouva.txt", DATA, key="jiny-klic")
 
@@ -195,19 +195,16 @@ def test_too_long_key_is_rejected(client):
     assert r.status_code == 422
 
 
-# ---------- BONUS ----------
+# ---------- úklid starých klíčů ----------
 
-def test_bonus_purge_old_keys():
+def test_purge_old_keys():
     conn = get_db(":memory:")
     save_response(conn, "novy", "h", 201, "{}")
     conn.execute(
         "INSERT INTO idempotency_keys VALUES ('stary', 'h', 201, '{}', ?)",
         ("2020-01-01T00:00:00+00:00",),
     )
-    try:
-        deleted = purge_older_than(conn, hours=24)
-    except NotImplementedError:
-        pytest.skip("bonus není hotový")
+    deleted = purge_older_than(conn, hours=24)
     assert deleted == 1
     assert find_response(conn, "stary") is None
     assert find_response(conn, "novy") is not None

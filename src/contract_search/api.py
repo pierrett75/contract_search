@@ -1,8 +1,10 @@
 
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query, Response, UploadFile, status
 from fastapi.params import Header
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from contract_search.db import find_by_hash, get_contract, ingest_file
@@ -89,6 +91,26 @@ def get_by_contract_id(
     return contract
 
 
+
+@app.get(
+    "/contracts/{contract_id}/file",
+    response_class=FileResponse,
+    responses={404: {"description": "Smlouva nebo její soubor neexistuje"}},
+)
+def download_contract_file(contract_id: int, conn: DbConn) -> FileResponse:
+    """Vrátí originální soubor smlouvy (filename nastaví Content-Disposition)."""
+    contract = get_contract(conn, contract_id)
+    
+    if contract is None:
+           detail=f"Smlouva s id {contract_id} neexistuje"
+           raise HTTPException(404, detail=detail) 
+    path = Path(contract["file_path"])
+    if not path.is_file():
+        detail=f"Smlouva s id {contract_id} není na disku"
+        raise HTTPException(404, detail=detail)
+    return FileResponse(path, filename = path.name)
+
+
 @app.post(
     "/contracts",
     status_code=status.HTTP_201_CREATED,
@@ -102,7 +124,10 @@ def get_by_contract_id(
     },
 )
 def upload_contract(
-    file: UploadFile, conn: DbConn, upload_dir: UploadDir, response: Response,
+    file: UploadFile, 
+    conn: DbConn,
+    upload_dir: UploadDir, 
+    response: Response,
     idempotency_key: Annotated[
                    str | None, Header(alias="Idempotency-Key", min_length=1, max_length=255)
                ] = None

@@ -16,7 +16,7 @@ from contract_search.idempotency import (
     save_response,
 )
 
-DATA = b"Klient: Petr Idempotentni\nSmlouva o dilo, den 6"
+DATA = b"Klient: Petr Idempotentni\nSmlouva o dilo"
 OTHER_DATA = b"Klient: Eva Jina\nUplne jina smlouva"
 SAMPLE = Path(__file__).parent / "sample_contracts" / "smlouva_01.txt"
 KEY = "3f1c2a9e-6b1d-4f7a-9a51-0c2d7e8b4a10"  # tak vypadá uuid4 od klienta

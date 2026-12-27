@@ -1,4 +1,4 @@
-"""Den 5 – hash obsahu: stejný soubor podruhé nevytvoří novou smlouvu."""
+"""Hash obsahu: stejný soubor podruhé nevytvoří novou smlouvu."""
 import hashlib
 import sqlite3
 from pathlib import Path
@@ -18,7 +18,7 @@ def upload(client, name, data):
     return client.post("/contracts", files={"file": (name, data, "text/plain")})
 
 
-# ---------- TODO 1: content_hash ----------
+# ---------- content_hash ----------
 
 def test_hash_is_sha256_hex():
     h = content_hash(b"abc")
@@ -30,7 +30,7 @@ def test_hash_differs_for_different_content():
     assert content_hash(b"smlouva A") != content_hash(b"smlouva B")
 
 
-# ---------- TODO 2: migrace staré databáze ----------
+# ---------- migrace staré databáze ----------
 
 def test_get_db_adds_column_to_old_database(tmp_path):
     path = tmp_path / "old.db"
@@ -52,7 +52,7 @@ def test_get_db_adds_column_to_old_database(tmp_path):
     get_db(str(path)).close()  # podruhé už sloupec existuje a nesmí to spadnout
 
 
-# ---------- TODO 3 + 4: find_by_hash a ingest_file ----------
+# ---------- find_by_hash a ingest_file ----------
 
 def test_find_by_hash_unknown_is_none():
     conn = get_db(":memory:")
@@ -91,7 +91,7 @@ def test_unique_index_is_a_safety_net():
     raise AssertionError("chybí UNIQUE index na content_hash")
 
 
-# ---------- TODO 5: API ----------
+# ---------- API ----------
 
 def test_upload_same_file_twice_returns_existing(client, db_conn):
     before = count(db_conn)

@@ -16,6 +16,7 @@ from contract_search.idempotency import (
     request_fingerprint,
     reserve_key,
 )
+from contract_search.review import ContractStatus
 from contract_search.search import search
 from contract_search.storage import (
     ALLOWED_SUFFIXES,
@@ -54,7 +55,8 @@ class ContractDetailResponse(BaseModel):
     client_name: str | None
     ico: str | None
     date: str | None
-    full_text : str
+    full_text: str
+    status: ContractStatus
 
 class ContractCreated(BaseModel):
     id: int

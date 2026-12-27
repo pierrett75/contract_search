@@ -6,9 +6,12 @@ from contract_search.loaders import IMAGE_EXT, load_document
 from contract_search.metadata import extract_metadata
 from contract_search.normalize import name_key
 from contract_search.storage import content_hash
+from contract_search.review import ContractStatus, transition
 
 DB_PATH = "contracts.db"
-COLUMNS = ("id", "file_path", "client_name", "ico", "date", "full_text", "content_hash")
+COLUMNS = (
+    "id", "file_path", "client_name", "ico", "date", "full_text", "content_hash", "status"
+)
 
 
 def get_db(path: str = DB_PATH) -> sqlite3.Connection:
@@ -22,7 +25,8 @@ def get_db(path: str = DB_PATH) -> sqlite3.Connection:
             ico         TEXT,
             date        TEXT,
             full_text   TEXT,
-            content_hash TEXT
+            content_hash TEXT,
+            status TEXT NOT NULL DEFAULT 'uploaded'
         )""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_name_key ON contracts(name_key)")
     _migrate(conn)
@@ -45,6 +49,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
         
     if "content_hash" not in names:
          conn.execute("ALTER TABLE contracts ADD COLUMN content_hash TEXT")
+
+    if "status" not in names:
+        conn.execute(
+            "ALTER TABLE contracts ADD COLUMN status TEXT NOT NULL DEFAULT 'uploaded'"
+        )
+        # Staré smlouvy už extrakcí prošly, 'uploaded' by o nich nebyla pravda.
+        conn.execute("UPDATE contracts SET status = 'extracted'")
+        conn.commit()
 
 
 def ingest_folder(folder: str, conn: sqlite3.Connection) -> None:
@@ -81,14 +93,19 @@ def ingest_file(path: Path, conn: sqlite3.Connection) -> int:
     text = load_document(path)
     meta = extract_metadata(text)
     key = name_key(meta["client_name"]) if meta["client_name"] else None
-    cursor = conn.execute(
-        """INSERT INTO contracts
-        (file_path, client_name, name_key, ico, date, full_text, content_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (str(path), meta["client_name"], key, meta["ico"], meta["date"], text, existing_hash),
-    )
-    conn.commit()
-    return cursor.lastrowid   
+    # INSERT i změna stavu jsou jedna transakce: `with conn:` na konci bloku
+    # commitne, při výjimce udělá rollback (podobně jako @Transactional).
+    with conn:
+        cursor = conn.execute(
+            """INSERT INTO contracts
+            (file_path, client_name, name_key, ico, date, full_text, content_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (str(path), meta["client_name"], key, meta["ico"], meta["date"], text, existing_hash),
+        )
+        contract_id = cursor.lastrowid
+        transition(conn, contract_id, ContractStatus.EXTRACTED)
+
+    return contract_id
 
 
 def get_contract(conn: sqlite3.Connection, contract_id: int) -> dict | None:

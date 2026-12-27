@@ -12,7 +12,7 @@ from contract_search.idempotency import (
     reserve_key,
 )
 
-DATA = b"Klient: Petr Soubezny\nSmlouva o dilo, den 7"
+DATA = b"Klient: Petr Soubezny\nSmlouva o dilo"
 KEY = "9b7e5c1a-2d4f-4e6a-8c3b-1f0a9d8e7c62"
 
 

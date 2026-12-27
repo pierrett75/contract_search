@@ -1,4 +1,4 @@
-"""Den 7b – klient pro UI, testovaný bez běžícího serveru (httpx.MockTransport)."""
+"""Klient pro UI, testovaný bez běžícího serveru (httpx.MockTransport)."""
 import httpx
 import pytest
 
@@ -21,7 +21,7 @@ def fake_api(handler) -> httpx.Client:
     return make_client("http://test", transport=httpx.MockTransport(handler))
 
 
-# ---------- TODO 9: hledání ----------
+# ---------- hledání ----------
 
 def test_search_sends_query_and_returns_results():
     seen = {}
@@ -45,7 +45,7 @@ def test_search_keeps_diacritics_and_spaces():
     assert search_contracts(fake_api(handler), "Jana Nováková") == []
 
 
-# ---------- TODO 8: chyby ----------
+# ---------- chyby ----------
 
 def test_validation_error_becomes_readable_message():
     def handler(request):
@@ -72,7 +72,7 @@ def test_server_error_without_json():
     assert "Internal Server Error" in err.value.message
 
 
-# ---------- TODO 10: detail ----------
+# ---------- detail ----------
 
 def test_get_contract_returns_detail():
     def handler(request):
@@ -98,7 +98,7 @@ def test_get_contract_other_error_raises():
     assert err.value.message == "DB je nedostupná"
 
 
-# ---------- konfigurace (hotové, jen ať víš, že to funguje) ----------
+# ---------- konfigurace ----------
 
 def test_api_url_from_env(monkeypatch):
     monkeypatch.setenv("CONTRACTS_API_URL", "http://api.example:9000")

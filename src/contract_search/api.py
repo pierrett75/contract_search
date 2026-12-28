@@ -17,6 +17,7 @@ from contract_search.idempotency import (
     reserve_key,
 )
 from contract_search.review import ContractStatus
+from contract_search.review_rules import ReviewReason
 from contract_search.search import search
 from contract_search.storage import (
     ALLOWED_SUFFIXES,
@@ -30,6 +31,7 @@ from contract_search.storage import (
 )
 
 app = FastAPI(title="contract-search API", version="0.1.0")
+
 
 class SearchHit(BaseModel):
     """Jedna nalezená smlouva v seznamu výsledků (BEZ celého textu)."""
@@ -46,8 +48,10 @@ class SearchResponse(BaseModel):
     count: int = Field(ge=0)
     results: list[SearchHit]
 
+
 class HealthResponse(BaseModel):
     status: str
+
 
 class ContractDetailResponse(BaseModel):
     id: int
@@ -57,6 +61,8 @@ class ContractDetailResponse(BaseModel):
     date: str | None
     full_text: str
     status: ContractStatus
+    review_reasons: list[ReviewReason]
+
 
 class ContractCreated(BaseModel):
     id: int
@@ -78,7 +84,8 @@ def search_contracts(
     """Vrací odpověď na dotaz"""
     results = search(q, conn)
     return SearchResponse(query= q, count= len(results),results = results)
-     
+
+
 @app.get("/contracts/{contract_id}",
          responses={404: {"description": "Smlouva neexistuje"}},)
 def get_by_contract_id(
@@ -89,9 +96,8 @@ def get_by_contract_id(
     if contract is None:
         detail=f"Smlouva s id {contract_id} neexistuje"
         raise HTTPException(404, detail=detail)
-    
-    return contract
 
+    return contract
 
 
 @app.get(
@@ -102,10 +108,10 @@ def get_by_contract_id(
 def download_contract_file(contract_id: int, conn: DbConn) -> FileResponse:
     """Vrátí originální soubor smlouvy (filename nastaví Content-Disposition)."""
     contract = get_contract(conn, contract_id)
-    
+
     if contract is None:
            detail=f"Smlouva s id {contract_id} neexistuje"
-           raise HTTPException(404, detail=detail) 
+           raise HTTPException(404, detail=detail)
     path = Path(contract["file_path"])
     if not path.is_file():
         detail=f"Smlouva s id {contract_id} není na disku"
@@ -126,9 +132,9 @@ def download_contract_file(contract_id: int, conn: DbConn) -> FileResponse:
     },
 )
 def upload_contract(
-    file: UploadFile, 
+    file: UploadFile,
     conn: DbConn,
-    upload_dir: UploadDir, 
+    upload_dir: UploadDir,
     response: Response,
     idempotency_key: Annotated[
                    str | None, Header(alias="Idempotency-Key", min_length=1, max_length=255)
@@ -153,7 +159,6 @@ def upload_contract(
                 )
             return replay_response(existing)
 
-    
     try:
         try:
             validate_upload(filename=file.filename, size=len(data))

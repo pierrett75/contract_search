@@ -7,10 +7,11 @@ from contract_search.metadata import extract_metadata
 from contract_search.normalize import name_key
 from contract_search.storage import content_hash
 from contract_search.review import ContractStatus, transition
+from contract_search.review_rules import evaluate, reasons_from_json, reasons_to_json
 
 DB_PATH = "contracts.db"
 COLUMNS = (
-    "id", "file_path", "client_name", "ico", "date", "full_text", "content_hash", "status"
+    "id", "file_path", "client_name", "ico", "date", "full_text", "content_hash", "status", "review_reasons"
 )
 
 
@@ -26,7 +27,8 @@ def get_db(path: str = DB_PATH) -> sqlite3.Connection:
             date        TEXT,
             full_text   TEXT,
             content_hash TEXT,
-            status TEXT NOT NULL DEFAULT 'uploaded'
+            status TEXT NOT NULL DEFAULT 'uploaded',
+            review_reasons TEXT NOT NULL DEFAULT '[]'
         )""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_name_key ON contracts(name_key)")
     _migrate(conn)
@@ -46,7 +48,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     names = set()
     for row in rows:
         names.add(row[1])
-        
+
     if "content_hash" not in names:
          conn.execute("ALTER TABLE contracts ADD COLUMN content_hash TEXT")
 
@@ -56,6 +58,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
         )
         # Staré smlouvy už extrakcí prošly, 'uploaded' by o nich nebyla pravda.
         conn.execute("UPDATE contracts SET status = 'extracted'")
+        conn.commit()
+
+    if "review_reasons" not in names:
+        conn.execute(
+            "ALTER TABLE contracts ADD COLUMN review_reasons TEXT NOT NULL DEFAULT '[]'"
+        )
         conn.commit()
 
 
@@ -69,7 +77,7 @@ def ingest_folder(folder: str, conn: sqlite3.Connection) -> None:
 
 def find_by_hash(conn: sqlite3.Connection, content_hash: str) -> int | None:
     """Vrátí id smlouvy s tímto hashem obsahu, nebo None."""
-   
+
     row = conn.execute(
             "SELECT id FROM contracts WHERE content_hash = ?",
             (content_hash,),
@@ -79,31 +87,51 @@ def find_by_hash(conn: sqlite3.Connection, content_hash: str) -> int | None:
     return row[0]
 
 
+def known_clients(conn: sqlite3.Connection) -> dict[str, str]:
+    """Vrátí {name_key: client_name} jen ze smluv, jejichž jméno nečeká na kontrolu."""
+    rows = conn.execute(
+        "SELECT name_key, client_name FROM contracts "
+        "WHERE client_name IS NOT NULL AND name_key IS NOT NULL "
+        "AND status IN (?, ?)",
+        (ContractStatus.EXTRACTED.value, ContractStatus.APPROVED.value),
+    ).fetchall()
+    return {key: name for key, name in rows}
+
+
 def ingest_file(path: Path, conn: sqlite3.Connection) -> int:
     """Načte jeden soubor, uloží ho do DB a vrátí id smlouvy.
 
     Když už smlouva se stejným obsahem v DB je, nic nového nevytvoří
     a vrátí id té existující.
     """
-   
+
     existing_hash = content_hash(path.read_bytes())
     existing_id = find_by_hash(conn=conn, content_hash=existing_hash)
     if existing_id is not None:
         return existing_id
-    text = load_document(path)
-    meta = extract_metadata(text)
+    loaded_document = load_document(path)
+    meta = extract_metadata(loaded_document.text)
     key = name_key(meta["client_name"]) if meta["client_name"] else None
+    # Pravidla PŘED INSERTem: jinak by se smlouva našla mezi známými klienty sama.
+    reasons = evaluate(
+        meta["client_name"], loaded_document.ocr_confidence, known_clients(conn)
+    )
     # INSERT i změna stavu jsou jedna transakce: `with conn:` na konci bloku
     # commitne, při výjimce udělá rollback (podobně jako @Transactional).
     with conn:
         cursor = conn.execute(
             """INSERT INTO contracts
-            (file_path, client_name, name_key, ico, date, full_text, content_hash)
-            VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (str(path), meta["client_name"], key, meta["ico"], meta["date"], text, existing_hash),
+            (file_path, client_name, name_key, ico, date, full_text, content_hash, review_reasons)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                str(path), meta["client_name"], key, meta["ico"], meta["date"],
+                loaded_document.text, existing_hash, reasons_to_json(reasons),
+            ),
         )
         contract_id = cursor.lastrowid
         transition(conn, contract_id, ContractStatus.EXTRACTED)
+        if reasons:
+            transition(conn, contract_id, ContractStatus.NEEDS_REVIEW)
 
     return contract_id
 
@@ -115,7 +143,9 @@ def get_contract(conn: sqlite3.Connection, contract_id: int) -> dict | None:
     ).fetchone()
     if row is None:
         return None
-    return dict(zip(COLUMNS, row))
+    contract = dict(zip(COLUMNS, row))
+    contract["review_reasons"] = reasons_from_json(contract["review_reasons"])
+    return contract
 
 
 def _fetch_dicts(cursor: sqlite3.Cursor) -> list[dict]:

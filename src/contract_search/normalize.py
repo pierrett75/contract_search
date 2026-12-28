@@ -1,4 +1,5 @@
 
+from difflib import SequenceMatcher
 import re
 import unicodedata
 
@@ -33,3 +34,7 @@ def name_key(full_name: str) -> str:
     """Klíč pro celé jméno = klíč příjmení (poslední slovo)."""
     parts = full_name.strip().split()
     return surname_key(parts[-1]) if parts else ""
+
+def similarity(a: str, b: str) -> float:
+    """0.0 – 1.0"""
+    return SequenceMatcher(None, a, b).ratio()

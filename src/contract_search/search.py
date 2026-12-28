@@ -1,13 +1,7 @@
 import sqlite3
-from difflib import SequenceMatcher
 
 from contract_search.db import find_by_name_key, find_fuzzy_candidates
-from contract_search.normalize import name_key
-
-
-def similarity(a: str, b: str) -> float:
-    """0.0 – 1.0"""
-    return SequenceMatcher(None, a, b).ratio()
+from contract_search.normalize import name_key, similarity
 
 
 def search(query: str, conn: sqlite3.Connection, threshold: float = 0.8) -> list[dict]:

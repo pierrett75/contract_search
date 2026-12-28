@@ -1,8 +1,10 @@
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import pymupdf
-import pytesseract
 from PIL import Image
+
+from contract_search.ocr import LoadedDocument, mean_confidence, ocr_page, page_text
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
@@ -14,30 +16,33 @@ def read_pdf_text(path: Path) -> str:
     return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 
-def ocr_image(path: Path) -> str:
-    """OCR jedné fotky / obrázku."""
-    with Image.open(path) as img:
-        return pytesseract.image_to_string(img, lang="ces")
-
-
-def load_document(path: Path) -> str:
+def load_document(path: Path) -> LoadedDocument:
     """Vrátí text dokumentu bez ohledu na formát."""
     suffix = path.suffix.lower()
     if suffix == ".txt":
-        return path.read_text(encoding="utf-8")
+        return LoadedDocument(path.read_text(encoding="utf-8"))
     if suffix in IMAGE_EXT:
-        return ocr_image(path)
+        with Image.open(path) as img:
+            return _ocr_images([img])
     if suffix == ".pdf":
         text = read_pdf_text(path)
-       
         if len("".join(text.split())) >= 50:
-            return text
+            return LoadedDocument(text)
         with pymupdf.open(path) as doc:
-            pages = []
-            for page in doc:
-                pix = page.get_pixmap(dpi=300)
-                img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-                pages.append(pytesseract.image_to_string(img, lang="ces"))
-        return "\n".join(pages)
+            return _ocr_images(_render_pages(doc))
 
     raise ValueError(f"Nepodporovaný formát: {path}")
+
+
+def _ocr_images(images: Iterable[Image.Image]) -> LoadedDocument:
+    """OCR každého obrázku; text stránek spojí "\\n", jistota je průměr přes všechna slova."""
+    pages = [ocr_page(img) for img in images]
+    text = "\n".join(page_text(data) for data in pages)
+    return LoadedDocument(text, mean_confidence(pages))
+
+
+def _render_pages(doc: pymupdf.Document) -> Iterator[Image.Image]:
+    for page in doc:
+        pix = page.get_pixmap(dpi=300)
+        img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        yield img

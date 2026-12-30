@@ -1,4 +1,4 @@
-"""Den 10 – jistota OCR, pravidla pro kontrolu a jejich uložení ke smlouvě."""
+"""Jistota OCR, pravidla pro kontrolu a jejich uložení ke smlouvě."""
 import sqlite3
 from pathlib import Path
 
@@ -207,12 +207,12 @@ def conn():
 def test_clean_contract_has_no_reasons(conn):
     contract = get_contract(conn, ingest_file(SAMPLE, conn))
     assert contract["review_reasons"] == [], "get_contract má vracet seznam, ne JSON text"
-    assert contract["status"] == "extracted"
+    assert contract["status"] == "approved"
 
 
 def test_migration_adds_review_reasons(tmp_path):
-    """Databáze ze dne 9: má status, ale review_reasons ještě ne."""
-    path = str(tmp_path / "den9.db")
+    """Starší databáze: má status, ale review_reasons ještě ne."""
+    path = str(tmp_path / "old.db")
     old = sqlite3.connect(path)
     old.execute(
         "CREATE TABLE contracts (id INTEGER PRIMARY KEY, file_path TEXT UNIQUE, "
@@ -240,7 +240,7 @@ def test_known_clients(conn):
 
 @pytest.mark.parametrize(
     ("status", "is_known"),
-    [("extracted", True), ("approved", True), ("needs_review", False), ("rejected", False)],
+    [("extracted", False), ("approved", True), ("needs_review", False), ("rejected", False)],
 )
 def test_unchecked_names_are_not_known(conn, status, is_known):
     """Překlep čekající na kontrolu nesmí potvrdit další smlouvu se stejným překlepem."""
@@ -294,7 +294,7 @@ def test_same_typo_twice_needs_review_twice(conn, tmp_path):
 
 
 def test_contract_in_review_can_be_approved(conn, tmp_path):
-    """Napojení na den 9: stav se měnil přes transition(), další krok je povolený."""
+    """Stav se měnil přes transition(), další krok je povolený."""
     contract_id = ingest_file(save(tmp_path, "a.txt", "Smlouva"), conn)
     transition(conn, contract_id, ContractStatus.APPROVED)
 

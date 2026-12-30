@@ -87,7 +87,6 @@ def test_transition_changes_only_that_contract(conn):
 
 
 def test_rejected_cannot_be_approved(conn):
-    """Hlavní test dne."""
     contract_id = add(conn, REJECTED)
     with pytest.raises(InvalidTransition) as err:
         transition(conn, contract_id, APPROVED)
@@ -133,7 +132,7 @@ def test_new_row_starts_as_uploaded():
     c.close()
 
 
-def test_migration_marks_old_contracts_as_extracted(tmp_path):
+def test_migration_decides_old_contracts(tmp_path):
     path = str(tmp_path / "old.db")
     old = sqlite3.connect(path)
     old.execute(
@@ -148,7 +147,7 @@ def test_migration_marks_old_contracts_as_extracted(tmp_path):
     get_db(path).close()
 
     c = get_db(path)  # nové spojení: vidí jen to, co se opravdu commitlo
-    assert get_status(c, 1) is EXTRACTED
+    assert get_status(c, 1) is NEEDS_REVIEW, "stará smlouva nemá jméno"
     transition(c, 1, APPROVED)
     c.commit()
     c.close()
@@ -172,16 +171,16 @@ def test_ingest_works_in_migrated_database(tmp_path):
 
     c = get_db(path)
     contract_id = ingest_file(SAMPLE, c)
-    assert get_status(c, contract_id) is EXTRACTED
+    assert get_status(c, contract_id) is APPROVED
     c.close()
 
 
 # ---------- ingest_file ----------
 
-def test_ingested_contract_is_extracted():
+def test_clean_ingested_contract_is_approved():
     c = get_db(":memory:")
     contract_id = ingest_file(SAMPLE, c)
-    assert get_contract(c, contract_id)["status"] == "extracted"
+    assert get_contract(c, contract_id)["status"] == "approved"
     assert not c.in_transaction, "na konci ingest_file chybí commit"
     c.close()
 
@@ -208,7 +207,7 @@ def test_failed_transition_leaves_no_contract(monkeypatch):
 def test_detail_shows_status(client):
     r = client.get("/contracts/1")
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "extracted"
+    assert r.json()["status"] == "approved"
 
 
 def test_openapi_lists_all_statuses(client):

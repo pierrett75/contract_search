@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Header
 
 from contract_search.db import get_db
 
@@ -40,3 +40,9 @@ def get_upload_dir() -> Path:
 
 
 UploadDir = Annotated[Path, Depends(get_upload_dir)]
+
+
+# Kdo požadavek poslal. Bez výchozí hodnoty je hlavička povinná, chybějící = 422.
+# Hlavičce se tu věří na slovo, to stačí jen pro demo; v produkci by uživatele
+# určil ověřený token.
+CurrentUser = Annotated[str, Header(alias="X-User-Id", min_length=1, max_length=100)]

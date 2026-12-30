@@ -2,9 +2,9 @@
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query, Response, UploadFile, status
+from fastapi import FastAPI, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.params import Header
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from contract_search.db import find_by_hash, get_contract, ingest_file
@@ -16,7 +16,9 @@ from contract_search.idempotency import (
     request_fingerprint,
     reserve_key,
 )
-from contract_search.review import ContractStatus
+from contract_search.review import ContractNotFound, ContractStatus, InvalidTransition
+from contract_search.review_actions import MissingClientName
+from contract_search.review_api import router
 from contract_search.review_rules import ReviewReason
 from contract_search.search import search
 from contract_search.storage import (
@@ -31,6 +33,20 @@ from contract_search.storage import (
 )
 
 app = FastAPI(title="contract-search API", version="0.1.0")
+app.include_router(router)
+
+@app.exception_handler(ContractNotFound)
+def handle_contract_not_found(request: Request, exc: ContractNotFound) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(InvalidTransition)
+def handle_invalid_transition(request: Request, exc: InvalidTransition) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+@app.exception_handler(MissingClientName)
+def handle_missing_client_name(request: Request, exc: MissingClientName) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
 class SearchHit(BaseModel):

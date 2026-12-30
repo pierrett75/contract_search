@@ -1,13 +1,19 @@
 import sqlite3
 from pathlib import Path
 
+from contract_search.audit import SYSTEM_USER, ensure_audit_table, log_change
 from contract_search.idempotency import ensure_table
 from contract_search.loaders import IMAGE_EXT, load_document
 from contract_search.metadata import extract_metadata
 from contract_search.normalize import name_key
-from contract_search.storage import content_hash
 from contract_search.review import ContractStatus, transition
-from contract_search.review_rules import evaluate, reasons_from_json, reasons_to_json
+from contract_search.review_rules import (
+    ReviewReason,
+    evaluate,
+    reasons_from_json,
+    reasons_to_json,
+)
+from contract_search.storage import content_hash
 
 DB_PATH = "contracts.db"
 COLUMNS = (
@@ -39,6 +45,8 @@ def get_db(path: str = DB_PATH) -> sqlite3.Connection:
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_hash ON contracts(content_hash)"
     )
     ensure_table(conn)
+    ensure_audit_table(conn)
+    decide_extracted(conn)
     return conn
 
 
@@ -92,10 +100,37 @@ def known_clients(conn: sqlite3.Connection) -> dict[str, str]:
     rows = conn.execute(
         "SELECT name_key, client_name FROM contracts "
         "WHERE client_name IS NOT NULL AND name_key IS NOT NULL "
-        "AND status IN (?, ?)",
-        (ContractStatus.EXTRACTED.value, ContractStatus.APPROVED.value),
+        "AND status = ?",
+        (ContractStatus.APPROVED.value,),
     ).fetchall()
     return {key: name for key, name in rows}
+
+
+def decide(conn: sqlite3.Connection, contract_id: int, reasons: list[ReviewReason]) -> None:
+    if reasons :
+        new_state = ContractStatus.NEEDS_REVIEW
+    else:
+        new_state = ContractStatus.APPROVED
+        
+
+    transition(conn=conn, contract_id=contract_id, new_status=new_state)
+    log_change(conn=conn, contract_id=contract_id, user=SYSTEM_USER, action=new_state.value)
+
+def decide_extracted(conn: sqlite3.Connection) -> None:
+    rows = conn.execute(
+        """
+        SELECT id, client_name FROM contracts
+        WHERE status = ?
+        ORDER by id
+        """,("extracted",)
+    ).fetchall()
+
+    with conn:
+        for contract_id, client_name  in rows:
+            reason = evaluate(client_name, ocr_confidence=None, known_clients=known_clients(conn=conn))
+            conn.execute("UPDATE contracts SET review_reasons = ? WHERE id = ?",
+                         (reasons_to_json(reasons=reason), contract_id))
+            decide(conn=conn, contract_id=contract_id, reasons=reason)
 
 
 def ingest_file(path: Path, conn: sqlite3.Connection) -> int:
@@ -130,8 +165,8 @@ def ingest_file(path: Path, conn: sqlite3.Connection) -> int:
         )
         contract_id = cursor.lastrowid
         transition(conn, contract_id, ContractStatus.EXTRACTED)
-        if reasons:
-            transition(conn, contract_id, ContractStatus.NEEDS_REVIEW)
+        
+        decide(conn=conn, contract_id=contract_id, reasons=reasons)
 
     return contract_id
 
@@ -157,8 +192,8 @@ def _fetch_dicts(cursor: sqlite3.Cursor) -> list[dict]:
 def find_by_name_key(conn: sqlite3.Connection, key: str) -> list[dict]:
     """Smlouvy s přesně tímto klíčem jména (využije index idx_name_key)."""
     return _fetch_dicts(conn.execute(
-        "SELECT id, file_path, client_name, full_text FROM contracts WHERE name_key = ?",
-        (key,),
+        "SELECT id, file_path, client_name, full_text FROM contracts WHERE status = ? AND name_key = ?",
+        (ContractStatus.APPROVED.value,key,),
     ))
 
 
@@ -166,6 +201,6 @@ def find_fuzzy_candidates(conn: sqlite3.Connection, exclude_key: str) -> list[di
     """Všechny ostatní smlouvy se známým klientem, i s jejich name_key pro porovnání."""
     return _fetch_dicts(conn.execute(
         "SELECT id, file_path, client_name, name_key, full_text FROM contracts "
-        "WHERE name_key IS NOT NULL AND name_key != ?",
-        (exclude_key,),
+        "WHERE name_key IS NOT NULL AND name_key != ? AND status = ?",
+        (exclude_key,ContractStatus.APPROVED.value),
     ))

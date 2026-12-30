@@ -1,7 +1,7 @@
 
-from difflib import SequenceMatcher
 import re
 import unicodedata
+from difflib import SequenceMatcher
 
 padove_koncovky = ['ovi', 'em', 'a', 'u', 'e', 'y', 'o']
 

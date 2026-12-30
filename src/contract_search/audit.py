@@ -6,7 +6,7 @@ u smlouvy říká, jaký stav platí teď; audit_log říká, jak k němu došlo
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 SYSTEM_USER = "system"  # rozhodl program, ne člověk
 
@@ -59,7 +59,7 @@ def log_change(
             (contract_id, user, action, changes, note, created_at)
             VALUES (?, ?, ?, ?, ?, ?)""",
             (
-                contract_id, user, action, json.dumps(obj=changes, ensure_ascii=False), note, datetime.now(UTC).isoformat()
+                contract_id, user, action, json.dumps(obj=changes, ensure_ascii=False), note, datetime.now(timezone.utc).isoformat()
             ),
         )
     
